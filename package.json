@@ -1,0 +1,60 @@
+{
+  "name": "medusa-plugin-iran-commerce",
+  "version": "0.1.0",
+  "description": "Iranian e-commerce plugin for Medusa v2 (Zarinpal & Zibal payment gateways, with future Tapin & Melipayamak support)",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "files": [".medusa/server"],
+  "scripts": {
+    "build": "medusa plugin:build",
+    "dev": "medusa plugin:develop",
+    "typecheck": "tsc --noEmit",
+    "test": "jest --runInBand"
+  },
+  "exports": {
+    ".": ".medusa/server/src/index.js",
+    "./providers/zarinpal": ".medusa/server/src/providers/zarinpal/index.js",
+    "./providers/zibal": ".medusa/server/src/providers/zibal/index.js",
+    "./modules/iran-commerce": ".medusa/server/src/modules/iran-commerce/index.js",
+    "./workflows": ".medusa/server/src/workflows/index.js",
+    "./admin": {
+      "import": ".medusa/server/src/admin/index.mjs",
+      "require": ".medusa/server/src/admin/index.js",
+      "default": ".medusa/server/src/admin/index.mjs"
+    }
+  },
+  "dependencies": {
+    "pg": "^8.13.1",
+    "zod": "^3.23.8"
+  },
+  "peerDependencies": {
+    "@medusajs/admin-sdk": "^2.16.0",
+    "@medusajs/framework": "^2.16.0",
+    "@medusajs/icons": "^2.16.0",
+    "@medusajs/medusa": "^2.16.0",
+    "@medusajs/ui": "^4.0.0",
+    "react": "^18.2.0 || ^19.0.0",
+    "react-dom": "^18.2.0 || ^19.0.0"
+  },
+  "devDependencies": {
+    "@medusajs/admin-sdk": "2.16.0",
+    "@medusajs/cli": "2.16.0",
+    "@medusajs/framework": "2.16.0",
+    "@medusajs/icons": "2.16.0",
+    "@medusajs/medusa": "2.16.0",
+    "@medusajs/ui": "4.1.16",
+    "@swc/core": "^1.10.1",
+    "@swc/jest": "^0.2.37",
+    "@types/jest": "^29.5.14",
+    "@types/node": "^22.10.2",
+    "@types/pg": "^8.11.10",
+    "@types/react": "^18.3.3",
+    "@types/react-dom": "^18.3.0",
+    "jest": "^29.7.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "typescript": "^5.7.2"
+  }
+}
