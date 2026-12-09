@@ -4,12 +4,37 @@ const PREFIX = "enc:v1:"
 const ALGORITHM = "aes-256-gcm"
 const IV_LENGTH = 12
 
+const WEAK_SECRETS = new Set([
+  "supersecret",
+  "iran-commerce-fallback-dev-secret",
+  "change-me",
+  "change-me-to-a-long-random-secret",
+])
+
 function getKey(): Buffer {
+  const isProduction = process.env.NODE_ENV === "production"
+  const dedicatedSecret = process.env.IRAN_COMMERCE_SECRET?.trim()
+
+  if (isProduction) {
+    if (
+      !dedicatedSecret ||
+      dedicatedSecret.length < 16 ||
+      WEAK_SECRETS.has(dedicatedSecret)
+    ) {
+      throw new Error(
+        "IRAN_COMMERCE_SECRET must be set to a strong secret (at least 16 characters) in production."
+      )
+    }
+
+    return crypto.createHash("sha256").update(dedicatedSecret).digest()
+  }
+
   const rawSecret =
-    process.env.IRAN_COMMERCE_SECRET ||
-    process.env.JWT_SECRET ||
-    process.env.COOKIE_SECRET ||
+    dedicatedSecret ||
+    process.env.JWT_SECRET?.trim() ||
+    process.env.COOKIE_SECRET?.trim() ||
     "iran-commerce-fallback-dev-secret"
+
   return crypto.createHash("sha256").update(rawSecret).digest()
 }
 

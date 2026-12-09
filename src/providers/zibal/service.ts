@@ -87,7 +87,7 @@ class ZibalPaymentProvider extends AbstractPaymentProvider<ZibalProviderOptions>
     } catch (error) {
       throw new MedusaError(
         MedusaError.Types.UNEXPECTED_STATE,
-        `خطا در ارتباط با درگاه پرداخت زیبال: ${
+        `Failed to communicate with Zibal gateway: ${
           error instanceof Error ? error.message : String(error)
         }`
       )
@@ -98,7 +98,7 @@ class ZibalPaymentProvider extends AbstractPaymentProvider<ZibalProviderOptions>
     } catch {
       throw new MedusaError(
         MedusaError.Types.UNEXPECTED_STATE,
-        `پاسخ نامعتبر از درگاه پرداخت زیبال (HTTP ${response.status})`
+        `Invalid response from Zibal gateway (HTTP ${response.status})`
       )
     }
   }
@@ -109,14 +109,14 @@ class ZibalPaymentProvider extends AbstractPaymentProvider<ZibalProviderOptions>
     if (!config.enabled) {
       throw new MedusaError(
         MedusaError.Types.NOT_ALLOWED,
-        "درگاه پرداخت زیبال غیرفعال است."
+        "Zibal payment gateway is disabled."
       )
     }
 
     if (!config.sandbox && !config.merchant_id) {
       throw new MedusaError(
         MedusaError.Types.INVALID_DATA,
-        "مرچنت کد زیبال تنظیم نشده است."
+        "Zibal merchant token is not configured."
       )
     }
 
@@ -137,11 +137,11 @@ class ZibalPaymentProvider extends AbstractPaymentProvider<ZibalProviderOptions>
     })
 
     if (json.result !== 100 || !json.trackId) {
-      const result = json.result ?? "نامشخص"
+      const result = json.result ?? "unknown"
       const details = json.message || "unknown_error"
       throw new MedusaError(
         MedusaError.Types.UNEXPECTED_STATE,
-        `خطا در ایجاد تراکنش زیبال (نتیجه ${result}): ${details}`
+        `Failed to create Zibal payment transaction (result ${result}): ${details}`
       )
     }
 
@@ -239,14 +239,11 @@ class ZibalPaymentProvider extends AbstractPaymentProvider<ZibalProviderOptions>
     return { data: input.data ?? {} }
   }
 
-  async refundPayment(input: RefundPaymentInput): Promise<RefundPaymentOutput> {
-    return {
-      data: {
-        ...(input.data ?? {}),
-        refunded_amount: input.amount,
-        refund_note: "Manual refund required via Zibal dashboard",
-      },
-    }
+  async refundPayment(_input: RefundPaymentInput): Promise<RefundPaymentOutput> {
+    throw new MedusaError(
+      MedusaError.Types.NOT_ALLOWED,
+      "Automatic refunds are not supported by Zibal. Process refunds manually via the Zibal dashboard."
+    )
   }
 
   async retrievePayment(input: RetrievePaymentInput): Promise<RetrievePaymentOutput> {
@@ -254,16 +251,44 @@ class ZibalPaymentProvider extends AbstractPaymentProvider<ZibalProviderOptions>
   }
 
   async updatePayment(input: UpdatePaymentInput): Promise<UpdatePaymentOutput> {
-    return { data: input.data ?? {} }
+    const existingData = (input.data ?? {}) as Record<string, unknown>
+    const existingAmount = Number(existingData.gateway_amount ?? 0)
+    const newAmountInRial = toRial(
+      MathBN.convert(input.amount).toNumber(),
+      input.currency_code
+    )
+
+    if (
+      existingAmount === newAmountInRial &&
+      Number.isFinite(Number(existingData.trackId)) &&
+      Number(existingData.trackId) > 0 &&
+      typeof existingData.payment_url === "string" &&
+      existingData.payment_url.length > 0
+    ) {
+      return { data: existingData }
+    }
+
+    const initiated = await this.initiatePayment({
+      amount: input.amount,
+      currency_code: input.currency_code,
+      context: input.context,
+      data: input.data,
+    })
+
+    return { data: initiated.data }
   }
 
   async getPaymentStatus(input: GetPaymentStatusInput): Promise<GetPaymentStatusOutput> {
-    if (input.data && input.data.refNumber != null) {
-      return { status: PaymentSessionStatus.AUTHORIZED, data: input.data }
+    if (input.data?.canceled_at) {
+      return { status: PaymentSessionStatus.CANCELED, data: input.data }
     }
 
-    if (input.data && input.data.canceled_at) {
-      return { status: PaymentSessionStatus.CANCELED, data: input.data }
+    if (input.data?.captured_at) {
+      return { status: PaymentSessionStatus.CAPTURED, data: input.data }
+    }
+
+    if (input.data?.refNumber != null) {
+      return { status: PaymentSessionStatus.AUTHORIZED, data: input.data }
     }
 
     return { status: PaymentSessionStatus.PENDING, data: input.data }

@@ -1,6 +1,6 @@
 import { PaymentSessionStatus } from "@medusajs/framework/utils"
 import { resolveZarinpalConfig } from "../../../lib/settings-reader"
-import ZarinpalPaymentProvider from "../service"
+import ZarinpalPaymentProvider, { normalizeIranMobile } from "../service"
 
 jest.mock("../../../lib/settings-reader", () => ({
   resolveZarinpalConfig: jest.fn(),
@@ -43,6 +43,21 @@ describe("ZarinpalPaymentProvider", () => {
     fetchMock.mockRestore()
   })
 
+  describe("normalizeIranMobile", () => {
+    it("normalizes +98, 0098, Persian digits, and spaces", () => {
+      expect(normalizeIranMobile("+98 912 000 0000")).toBe("09120000000")
+      expect(normalizeIranMobile("00989120000000")).toBe("09120000000")
+      expect(normalizeIranMobile("۰۹۱۲-۰۰۰-۰۰۰۰")).toBe("09120000000")
+      expect(normalizeIranMobile("989120000000")).toBe("09120000000")
+    })
+
+    it("returns undefined for invalid numbers", () => {
+      expect(normalizeIranMobile("12345")).toBeUndefined()
+      expect(normalizeIranMobile("+1-555-123-4567")).toBeUndefined()
+      expect(normalizeIranMobile("")).toBeUndefined()
+    })
+  })
+
   describe("initiatePayment", () => {
     it("uses the sandbox endpoint and default UUID when merchant_id is empty", async () => {
       mockJsonResponse({
@@ -64,9 +79,7 @@ describe("ZarinpalPaymentProvider", () => {
       )
 
       const body = lastRequestBody()
-      expect(body.merchant_id).toBe(
-        "00000000-0000-0000-0000-000000000000"
-      )
+      expect(body.merchant_id).toBe("00000000-0000-0000-0000-000000000000")
       expect(body.amount).toBe(50000)
       expect(body.currency).toBe("IRR")
       expect(body.callback_url).toBe(
@@ -162,7 +175,7 @@ describe("ZarinpalPaymentProvider", () => {
 
       await expect(
         provider.initiatePayment({ amount: 50000, currency_code: "irr" })
-      ).rejects.toThrow("درگاه پرداخت زرین‌پال غیرفعال است.")
+      ).rejects.toThrow("Zarinpal payment gateway is disabled.")
       expect(fetchMock).not.toHaveBeenCalled()
     })
 
@@ -176,11 +189,11 @@ describe("ZarinpalPaymentProvider", () => {
 
       await expect(
         provider.initiatePayment({ amount: 50000, currency_code: "irr" })
-      ).rejects.toThrow("مرچنت کد زرین‌پال تنظیم نشده است.")
+      ).rejects.toThrow("Zarinpal merchant ID is not configured.")
       expect(fetchMock).not.toHaveBeenCalled()
     })
 
-    it("includes customer email and phone metadata when provided", async () => {
+    it("normalizes customer mobile and omits invalid numbers in metadata", async () => {
       mockJsonResponse({ data: { code: 100, authority: "A1" } })
       const provider = new ZarinpalPaymentProvider({}, { sandbox: true })
 
@@ -191,7 +204,7 @@ describe("ZarinpalPaymentProvider", () => {
           customer: {
             id: "cus_1",
             email: "test@example.com",
-            phone: "09120000000",
+            phone: "+98 912 000 0000",
           },
         },
       })
@@ -199,6 +212,23 @@ describe("ZarinpalPaymentProvider", () => {
       expect(lastRequestBody().metadata).toEqual({
         email: "test@example.com",
         mobile: "09120000000",
+      })
+
+      mockJsonResponse({ data: { code: 100, authority: "A2" } })
+      await provider.initiatePayment({
+        amount: 50000,
+        currency_code: "irr",
+        context: {
+          customer: {
+            id: "cus_2",
+            email: "test2@example.com",
+            phone: "invalid-phone",
+          },
+        },
+      })
+
+      expect(lastRequestBody().metadata).toEqual({
+        email: "test2@example.com",
       })
     })
 
@@ -211,7 +241,53 @@ describe("ZarinpalPaymentProvider", () => {
 
       await expect(
         provider.initiatePayment({ amount: 50000, currency_code: "irr" })
-      ).rejects.toThrow(/زرین‌پال/)
+      ).rejects.toThrow(/Zarinpal/)
+    })
+  })
+
+  describe("updatePayment", () => {
+    it("reuses existing session data when amount has not changed", async () => {
+      const provider = new ZarinpalPaymentProvider({}, { sandbox: true })
+      const existingData = {
+        gateway: "zarinpal",
+        authority: "A_EXISTING",
+        payment_url: "https://sandbox.zarinpal.com/pg/StartPay/A_EXISTING",
+        gateway_amount: 50000,
+        currency: "IRR",
+        sandbox: true,
+      }
+
+      const result = await provider.updatePayment({
+        amount: 50000,
+        currency_code: "irr",
+        data: existingData,
+      })
+
+      expect(fetchMock).not.toHaveBeenCalled()
+      expect(result.data).toEqual(existingData)
+    })
+
+    it("creates a new gateway transaction when cart amount changes", async () => {
+      mockJsonResponse({ data: { code: 100, authority: "A_UPDATED" } })
+      const provider = new ZarinpalPaymentProvider({}, { sandbox: true })
+
+      const result = await provider.updatePayment({
+        amount: 75000,
+        currency_code: "irr",
+        data: {
+          gateway: "zarinpal",
+          authority: "A_OLD",
+          payment_url: "https://sandbox.zarinpal.com/pg/StartPay/A_OLD",
+          gateway_amount: 50000,
+        },
+      })
+
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(lastRequestBody().amount).toBe(75000)
+      expect(result.data).toMatchObject({
+        authority: "A_UPDATED",
+        gateway_amount: 75000,
+      })
     })
   })
 
@@ -289,6 +365,43 @@ describe("ZarinpalPaymentProvider", () => {
 
       expect(result.status).toBe(PaymentSessionStatus.ERROR)
       expect(result.data?.verify_error).toEqual({ message: "failed" })
+    })
+  })
+
+  describe("refundPayment and getPaymentStatus", () => {
+    it("throws NOT_ALLOWED on refundPayment", async () => {
+      const provider = new ZarinpalPaymentProvider({}, {})
+      await expect(
+        provider.refundPayment({ amount: 50000, data: {} })
+      ).rejects.toThrow("Automatic refunds are not supported by Zarinpal")
+    })
+
+    it("prioritizes CANCELED, then CAPTURED, then AUTHORIZED, then PENDING", async () => {
+      const provider = new ZarinpalPaymentProvider({}, {})
+
+      expect(
+        (
+          await provider.getPaymentStatus({
+            data: { ref_id: 1, captured_at: "2026-01-01", canceled_at: "2026-01-02" },
+          })
+        ).status
+      ).toBe(PaymentSessionStatus.CANCELED)
+
+      expect(
+        (
+          await provider.getPaymentStatus({
+            data: { ref_id: 1, captured_at: "2026-01-01" },
+          })
+        ).status
+      ).toBe(PaymentSessionStatus.CAPTURED)
+
+      expect(
+        (await provider.getPaymentStatus({ data: { ref_id: 1 } })).status
+      ).toBe(PaymentSessionStatus.AUTHORIZED)
+
+      expect((await provider.getPaymentStatus({ data: {} })).status).toBe(
+        PaymentSessionStatus.PENDING
+      )
     })
   })
 })

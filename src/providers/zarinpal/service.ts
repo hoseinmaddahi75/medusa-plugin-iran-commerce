@@ -70,6 +70,28 @@ function getEndpoints(sandbox: boolean, merchantId?: string): ZarinpalEndpoints 
   }
 }
 
+export function normalizeIranMobile(phone?: string | null): string | undefined {
+  if (!phone) {
+    return undefined
+  }
+
+  const ascii = phone
+    .replace(/[۰-۹]/g, (digit) => String(digit.charCodeAt(0) - 1776))
+    .replace(/[٠-٩]/g, (digit) => String(digit.charCodeAt(0) - 1632))
+    .replace(/[\s\-()]/g, "")
+
+  let normalized = ascii
+  if (normalized.startsWith("+98")) {
+    normalized = `0${normalized.slice(3)}`
+  } else if (normalized.startsWith("0098")) {
+    normalized = `0${normalized.slice(4)}`
+  } else if (normalized.startsWith("98") && normalized.length === 12) {
+    normalized = `0${normalized.slice(2)}`
+  }
+
+  return /^09\d{9}$/.test(normalized) ? normalized : undefined
+}
+
 interface ZarinpalErrorPayload {
   code?: number
   message?: string
@@ -141,7 +163,7 @@ class ZarinpalPaymentProvider extends AbstractPaymentProvider<ZarinpalProviderOp
     } catch (error) {
       throw new MedusaError(
         MedusaError.Types.UNEXPECTED_STATE,
-        `خطا در ارتباط با درگاه پرداخت زرین‌پال: ${
+        `Failed to communicate with Zarinpal gateway: ${
           error instanceof Error ? error.message : String(error)
         }`
       )
@@ -152,7 +174,7 @@ class ZarinpalPaymentProvider extends AbstractPaymentProvider<ZarinpalProviderOp
     } catch {
       throw new MedusaError(
         MedusaError.Types.UNEXPECTED_STATE,
-        `پاسخ نامعتبر از درگاه پرداخت زرین‌پال (HTTP ${response.status})`
+        `Invalid response from Zarinpal gateway (HTTP ${response.status})`
       )
     }
   }
@@ -163,14 +185,14 @@ class ZarinpalPaymentProvider extends AbstractPaymentProvider<ZarinpalProviderOp
     if (!config.enabled) {
       throw new MedusaError(
         MedusaError.Types.NOT_ALLOWED,
-        "درگاه پرداخت زرین‌پال غیرفعال است."
+        "Zarinpal payment gateway is disabled."
       )
     }
 
     if (!config.sandbox && !config.merchant_id) {
       throw new MedusaError(
         MedusaError.Types.INVALID_DATA,
-        "مرچنت کد زرین‌پال تنظیم نشده است."
+        "Zarinpal merchant ID is not configured."
       )
     }
 
@@ -196,8 +218,9 @@ class ZarinpalPaymentProvider extends AbstractPaymentProvider<ZarinpalProviderOp
     if (customer?.email) {
       metadata.email = customer.email
     }
-    if (customer?.phone) {
-      metadata.mobile = customer.phone
+    const mobile = normalizeIranMobile(customer?.phone)
+    if (mobile) {
+      metadata.mobile = mobile
     }
     if (Object.keys(metadata).length > 0) {
       body.metadata = metadata
@@ -210,12 +233,12 @@ class ZarinpalPaymentProvider extends AbstractPaymentProvider<ZarinpalProviderOp
 
     const data = json.data
     if (!data || data.code !== 100 || !data.authority) {
-      const code = data?.code ?? "نامشخص"
+      const code = data?.code ?? "unknown"
       const details =
         describeZarinpalErrors(json.errors) || data?.message || "unknown_error"
       throw new MedusaError(
         MedusaError.Types.UNEXPECTED_STATE,
-        `خطا در ایجاد تراکنش زرین‌پال (کد ${code}): ${details}`
+        `Failed to create Zarinpal payment transaction (code ${code}): ${details}`
       )
     }
 
@@ -302,14 +325,11 @@ class ZarinpalPaymentProvider extends AbstractPaymentProvider<ZarinpalProviderOp
     return { data: input.data ?? {} }
   }
 
-  async refundPayment(input: RefundPaymentInput): Promise<RefundPaymentOutput> {
-    return {
-      data: {
-        ...(input.data ?? {}),
-        refunded_amount: input.amount,
-        refund_note: "Manual refund required via Zarinpal dashboard",
-      },
-    }
+  async refundPayment(_input: RefundPaymentInput): Promise<RefundPaymentOutput> {
+    throw new MedusaError(
+      MedusaError.Types.NOT_ALLOWED,
+      "Automatic refunds are not supported by Zarinpal. Process refunds manually via the Zarinpal dashboard."
+    )
   }
 
   async retrievePayment(input: RetrievePaymentInput): Promise<RetrievePaymentOutput> {
@@ -317,16 +337,44 @@ class ZarinpalPaymentProvider extends AbstractPaymentProvider<ZarinpalProviderOp
   }
 
   async updatePayment(input: UpdatePaymentInput): Promise<UpdatePaymentOutput> {
-    return { data: input.data ?? {} }
+    const existingData = (input.data ?? {}) as Record<string, unknown>
+    const existingAmount = Number(existingData.gateway_amount ?? 0)
+    const newAmountInRial = toRial(
+      MathBN.convert(input.amount).toNumber(),
+      input.currency_code
+    )
+
+    if (
+      existingAmount === newAmountInRial &&
+      typeof existingData.authority === "string" &&
+      existingData.authority.length > 0 &&
+      typeof existingData.payment_url === "string" &&
+      existingData.payment_url.length > 0
+    ) {
+      return { data: existingData }
+    }
+
+    const initiated = await this.initiatePayment({
+      amount: input.amount,
+      currency_code: input.currency_code,
+      context: input.context,
+      data: input.data,
+    })
+
+    return { data: initiated.data }
   }
 
   async getPaymentStatus(input: GetPaymentStatusInput): Promise<GetPaymentStatusOutput> {
-    if (input.data && input.data.ref_id != null) {
-      return { status: PaymentSessionStatus.AUTHORIZED, data: input.data }
+    if (input.data?.canceled_at) {
+      return { status: PaymentSessionStatus.CANCELED, data: input.data }
     }
 
-    if (input.data && input.data.canceled_at) {
-      return { status: PaymentSessionStatus.CANCELED, data: input.data }
+    if (input.data?.captured_at) {
+      return { status: PaymentSessionStatus.CAPTURED, data: input.data }
+    }
+
+    if (input.data?.ref_id != null) {
+      return { status: PaymentSessionStatus.AUTHORIZED, data: input.data }
     }
 
     return { status: PaymentSessionStatus.PENDING, data: input.data }

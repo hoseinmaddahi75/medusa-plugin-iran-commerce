@@ -10,6 +10,7 @@ import { invalidateSettingsCache } from "../../../../lib/settings-reader"
 import { SETTING_NAMESPACES } from "../../../../lib/types"
 import { IRAN_COMMERCE_MODULE } from "../../../../modules/iran-commerce"
 import type IranCommerceModuleService from "../../../../modules/iran-commerce/service"
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 
 const optionalHttpUrl = z
   .string()
@@ -230,6 +231,19 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
   }
 
   invalidateSettingsCache()
+
+
+  const actorId =
+  (req as MedusaRequest & { auth_context?: { actor_id?: string } })
+    .auth_context?.actor_id ?? "unknown"
+
+try {
+  const logger = req.scope.resolve(ContainerRegistrationKeys.LOGGER)
+  logger.info(
+    `[iran-commerce] Payment settings updated by actor=${actorId} (zarinpal=${Boolean(zarinpal)}, zibal=${Boolean(zibal)}, general=${Boolean(general)})`
+  )
+} catch {
+}
 
   return res.json(await buildMaskedResponse(iranCommerceService))
 }

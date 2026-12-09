@@ -13,6 +13,23 @@ let primaryPool: Pool | null = null
 let secondaryPool: Pool | null = null
 let secondaryPoolUrl: string | null = null
 
+function createPool(connectionString: string): Pool {
+  const pool = new Pool({
+    connectionString,
+    max: 2,
+    idleTimeoutMillis: 15000,
+  })
+
+  pool.on("error", (error) => {
+    console.warn(
+      "[iran-commerce] Unexpected PostgreSQL pool error:",
+      error.message
+    )
+  })
+
+  return pool
+}
+
 function getPool(databaseUrl?: string): Pool {
   const envUrl = process.env.DATABASE_URL
 
@@ -22,11 +39,7 @@ function getPool(databaseUrl?: string): Pool {
         databaseUrl ||
         envUrl ||
         "postgresql://postgres:postgres@localhost:5432/medusa"
-      primaryPool = new Pool({
-        connectionString: url,
-        max: 2,
-        idleTimeoutMillis: 15000,
-      })
+      primaryPool = createPool(url)
     }
     return primaryPool
   }
@@ -36,11 +49,7 @@ function getPool(databaseUrl?: string): Pool {
       void secondaryPool.end().catch(() => {})
     }
     secondaryPoolUrl = databaseUrl
-    secondaryPool = new Pool({
-      connectionString: databaseUrl,
-      max: 2,
-      idleTimeoutMillis: 15000,
-    })
+    secondaryPool = createPool(databaseUrl)
   }
   return secondaryPool
 }
@@ -88,7 +97,7 @@ export async function readNamespaceSetting<T>(
     pool = getPool(dbUrl)
   } catch (error) {
     console.warn(
-      "Failed to create database pool for settings read, returning defaults",
+      "[iran-commerce] Failed to create database pool, returning defaults:",
       error
     )
     return { ...defaults }
@@ -107,12 +116,12 @@ export async function readNamespaceSetting<T>(
     const pgError = error as { code?: string; message?: string }
     if (pgError.code === "42P01" || pgError.message?.includes("connection")) {
       console.warn(
-        "Table not migrated or connection error, returning defaults",
+        "[iran-commerce] Table not migrated or connection error, returning defaults:",
         pgError.message
       )
     } else {
       console.warn(
-        "Error reading namespace setting, returning defaults",
+        "[iran-commerce] Error reading namespace setting, returning defaults:",
         pgError.message
       )
     }
@@ -150,12 +159,19 @@ function safeDecrypt(value: unknown): string {
   try {
     return decryptSecret(value.trim())
   } catch (error) {
-    console.warn(
-      "Failed to decrypt stored merchant_id; check IRAN_COMMERCE_SECRET / JWT_SECRET",
+    console.error(
+      "[iran-commerce] Failed to decrypt stored merchant_id. Verify IRAN_COMMERCE_SECRET / JWT_SECRET:",
       error instanceof Error ? error.message : String(error)
     )
     return ""
   }
+}
+
+export function resolveFallbackFrontendCallbackUrl(): string {
+  const envFrontendUrl = process.env.FRONTEND_URL?.trim()
+  return envFrontendUrl
+    ? `${envFrontendUrl.replace(/\/$/, "")}/checkout`
+    : "http://localhost:3000/checkout"
 }
 
 export async function resolvePaymentGeneralConfig(options?: {
@@ -176,13 +192,10 @@ export async function resolvePaymentGeneralConfig(options?: {
     process.env.BACKEND_URL?.trim() ||
     "http://localhost:9000"
 
-  const envFrontendUrl = process.env.FRONTEND_URL?.trim()
   const frontend_callback_url =
     dbGeneral.frontend_callback_url?.trim() ||
     options?.frontendCallbackUrl?.trim() ||
-    (envFrontendUrl
-      ? `${envFrontendUrl.replace(/\/$/, "")}/checkout`
-      : "http://localhost:3000/checkout")
+    resolveFallbackFrontendCallbackUrl()
 
   const store_name = dbGeneral.store_name?.trim() || "Store"
 

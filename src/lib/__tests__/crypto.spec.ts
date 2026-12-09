@@ -1,6 +1,17 @@
-import { encryptSecret, decryptSecret, maskSecret, isMaskedSecret } from "../crypto"
+import {
+  decryptSecret,
+  encryptSecret,
+  isMaskedSecret,
+  maskSecret,
+} from "../crypto"
 
 describe("crypto", () => {
+  const originalEnv = { ...process.env }
+
+  afterEach(() => {
+    process.env = { ...originalEnv }
+  })
+
   describe("encryptSecret", () => {
     it("should encrypt a plaintext string", () => {
       const encrypted = encryptSecret("my-secret-value")
@@ -10,14 +21,41 @@ describe("crypto", () => {
 
     it("should return empty string for null/undefined input", () => {
       expect(encryptSecret("")).toBe("")
-      expect(encryptSecret(undefined as any)).toBe("")
-      expect(encryptSecret(null as any)).toBe("")
+      expect(encryptSecret(undefined as unknown as string)).toBe("")
+      expect(encryptSecret(null as unknown as string)).toBe("")
     })
 
     it("should return the same value if already prefixed with 'enc:v1:'", () => {
       const alreadyEncrypted = "enc:v1:abc123:def456:ghi789"
       const result = encryptSecret(alreadyEncrypted)
       expect(result).toBe(alreadyEncrypted)
+    })
+
+    it("should throw in production when IRAN_COMMERCE_SECRET is missing or weak", () => {
+      process.env.NODE_ENV = "production"
+      delete process.env.IRAN_COMMERCE_SECRET
+
+      expect(() => encryptSecret("merchant-token")).toThrow(
+        "IRAN_COMMERCE_SECRET must be set to a strong secret"
+      )
+
+      process.env.IRAN_COMMERCE_SECRET = "short"
+      expect(() => encryptSecret("merchant-token")).toThrow(
+        "IRAN_COMMERCE_SECRET must be set to a strong secret"
+      )
+
+      process.env.IRAN_COMMERCE_SECRET = "supersecret"
+      expect(() => encryptSecret("merchant-token")).toThrow(
+        "IRAN_COMMERCE_SECRET must be set to a strong secret"
+      )
+    })
+
+    it("should encrypt and decrypt in production when IRAN_COMMERCE_SECRET is strong", () => {
+      process.env.NODE_ENV = "production"
+      process.env.IRAN_COMMERCE_SECRET = "a-very-strong-production-secret-key-2026"
+
+      const encrypted = encryptSecret("prod-merchant-token")
+      expect(decryptSecret(encrypted)).toBe("prod-merchant-token")
     })
   })
 
@@ -31,14 +69,13 @@ describe("crypto", () => {
 
     it("should return empty string for null/undefined input", () => {
       expect(decryptSecret("")).toBe("")
-      expect(decryptSecret(undefined as any)).toBe("")
-      expect(decryptSecret(null as any)).toBe("")
+      expect(decryptSecret(undefined as unknown as string)).toBe("")
+      expect(decryptSecret(null as unknown as string)).toBe("")
     })
 
     it("should return plain text as-is if not prefixed with 'enc:v1:'", () => {
       const plain = "just-a-plain-string"
-      const result = decryptSecret(plain)
-      expect(result).toBe(plain)
+      expect(decryptSecret(plain)).toBe(plain)
       expect(decryptSecret("invalid-format")).toBe("invalid-format")
     })
 

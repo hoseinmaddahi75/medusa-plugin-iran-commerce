@@ -1,3 +1,10 @@
+import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
+import {
+  resolveFallbackFrontendCallbackUrl,
+  resolvePaymentGeneralConfig,
+} from "../../../lib/settings-reader"
+import { verifyIranPaymentWorkflow } from "../../../workflows"
+
 export interface CallbackRedirectParams {
   payment_status: string
   gateway: "zarinpal" | "zibal"
@@ -42,4 +49,42 @@ export function buildCallbackRedirectUrl(
   }
 
   return url.toString()
+}
+
+export async function handleGatewayCallback(
+  req: MedusaRequest,
+  res: MedusaResponse,
+  input: {
+    gateway: "zarinpal" | "zibal"
+    reference: string
+    isSuccessParam: boolean
+  }
+): Promise<void> {
+  let frontendCallbackUrl = resolveFallbackFrontendCallbackUrl()
+
+  try {
+    const general = await resolvePaymentGeneralConfig()
+    frontendCallbackUrl = general.frontend_callback_url
+
+    const { result } = await verifyIranPaymentWorkflow(req.scope).run({ input })
+
+    const redirectUrl = buildCallbackRedirectUrl(frontendCallbackUrl, {
+      payment_status: result.status,
+      gateway: input.gateway,
+      order_id: result.order_id,
+      reason: result.reason,
+    })
+
+    res.redirect(302, redirectUrl)
+  } catch (error) {
+    console.error(`Unhandled error in ${input.gateway} callback:`, error)
+
+    const redirectUrl = buildCallbackRedirectUrl(frontendCallbackUrl, {
+      payment_status: "error",
+      gateway: input.gateway,
+      reason: "verification_error",
+    })
+
+    res.redirect(302, redirectUrl)
+  }
 }

@@ -1,5 +1,12 @@
-import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
-import type { RemoteQueryFunction } from "@medusajs/framework/types"
+import {
+  ContainerRegistrationKeys,
+  MathBN,
+  Modules,
+} from "@medusajs/framework/utils"
+import type {
+  MedusaContainer,
+  RemoteQueryFunction,
+} from "@medusajs/framework/types"
 import {
   createStep,
   createWorkflow,
@@ -7,6 +14,7 @@ import {
   WorkflowResponse,
 } from "@medusajs/framework/workflows-sdk"
 import { completeCartWorkflow } from "@medusajs/medusa/core-flows"
+import { toRial } from "../lib/currency"
 
 export interface VerifyIranPaymentInput {
   gateway: "zarinpal" | "zibal"
@@ -24,6 +32,8 @@ export interface VerifyIranPaymentOutput {
 interface PaymentSessionRecord {
   id: string
   status?: string
+  amount?: number | string | null
+  currency_code?: string | null
   data?: Record<string, unknown> | null
   payment_collection?: {
     id?: string
@@ -41,6 +51,14 @@ interface CartWithOrderRecord {
   order?: {
     id?: string
   } | null
+}
+
+interface LockingModuleLike {
+  execute?: <T>(
+    keys: string | string[],
+    job: () => Promise<T>,
+    args?: { timeout?: number }
+  ) => Promise<T>
 }
 
 async function findExistingOrderIdByCart(
@@ -61,21 +79,55 @@ function toError(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error))
 }
 
-export const verifyAndCompleteIranPaymentStep = createStep(
-  "verify-and-complete-iran-payment-step",
-  async (
-    input: VerifyIranPaymentInput,
-    { container }
-  ): Promise<StepResponse<VerifyIranPaymentOutput>> => {
-    const reference = String(input.reference ?? "").trim()
+function logError(
+  container: MedusaContainer,
+  message: string,
+  error?: Error
+): void {
+  try {
+    const logger = container.resolve(ContainerRegistrationKeys.LOGGER)
+    logger.error(message, error)
+  } catch {
+    console.error(message, error)
+  }
+}
 
-    if (!reference) {
-      return new StepResponse({
-        status: "failed",
-        reason: "missing_reference",
-      } satisfies VerifyIranPaymentOutput)
+async function withPaymentLock<T>(
+  container: MedusaContainer,
+  lockKey: string,
+  fn: () => Promise<T>
+): Promise<T> {
+  let lockingModule: LockingModuleLike | null = null
+
+  try {
+    lockingModule = container.resolve(Modules.LOCKING) as LockingModuleLike
+  } catch {
+    lockingModule = null
+  }
+
+  if (lockingModule && typeof lockingModule.execute === "function") {
+    return lockingModule.execute(lockKey, fn, { timeout: 15 })
+  }
+
+  return fn()
+}
+
+export async function runVerifyAndCompleteIranPayment(
+  input: VerifyIranPaymentInput,
+  container: MedusaContainer
+): Promise<VerifyIranPaymentOutput> {
+  const reference = String(input.reference ?? "").trim()
+
+  if (!reference) {
+    return {
+      status: "failed",
+      reason: "missing_reference",
     }
+  }
 
+  const lockKey = `iran-payment:${input.gateway}:${reference}`
+
+  return withPaymentLock(container, lockKey, async () => {
     const query = container.resolve(ContainerRegistrationKeys.QUERY)
     const paymentModule = container.resolve(Modules.PAYMENT)
 
@@ -85,6 +137,8 @@ export const verifyAndCompleteIranPaymentStep = createStep(
       const sessionFields = [
         "id",
         "status",
+        "amount",
+        "currency_code",
         "data",
         "payment_collection.id",
         "payment_collection.cart.id",
@@ -122,36 +176,104 @@ export const verifyAndCompleteIranPaymentStep = createStep(
       cartId = session?.payment_collection?.cart?.id
 
       if (!session || !cartId) {
-        return new StepResponse({
+        return {
           status: "session_not_found",
           reason: "session_not_found",
-        } satisfies VerifyIranPaymentOutput)
+        }
       }
 
       const existingOrderId = await findExistingOrderIdByCart(query, cartId)
 
       if (existingOrderId) {
-        return new StepResponse({
+        return {
           status: "success",
           order_id: existingOrderId,
           already_completed: true,
-        } satisfies VerifyIranPaymentOutput)
+        }
       }
 
       if (!input.isSuccessParam) {
-        return new StepResponse({
+        return {
           status: "cancelled",
           reason: "user_cancelled",
-        } satisfies VerifyIranPaymentOutput)
+        }
+      }
+
+      const gatewayAmount = Number(session.data?.gateway_amount ?? 0)
+      if (
+        session.amount != null &&
+        session.currency_code &&
+        gatewayAmount > 0
+      ) {
+        const currentSessionRial = toRial(
+          MathBN.convert(session.amount).toNumber(),
+          session.currency_code
+        )
+
+        if (currentSessionRial !== gatewayAmount) {
+          logError(
+            container,
+            `[iran-commerce] Amount mismatch before verification (gateway=${input.gateway}, reference=${reference}, session_rial=${currentSessionRial}, gateway_rial=${gatewayAmount})`
+          )
+
+          return {
+            status: "failed",
+            reason: "amount_mismatch",
+          }
+        }
       }
 
       const payment = await paymentModule.authorizePaymentSession(session.id, {})
 
       if (!payment?.id) {
-        return new StepResponse({
+        return {
           status: "failed",
           reason: "authorization_failed",
-        } satisfies VerifyIranPaymentOutput)
+        }
+      }
+
+      let order: { id?: string } | undefined
+
+      try {
+        const completed = await completeCartWorkflow(container).run({
+          input: { id: cartId },
+        })
+        order = completed.result as { id?: string } | undefined
+      } catch (completeError) {
+        const raceOrderId = await findExistingOrderIdByCart(query, cartId).catch(
+          () => undefined
+        )
+
+        if (raceOrderId) {
+          return {
+            status: "success",
+            order_id: raceOrderId,
+            already_completed: true,
+          }
+        }
+
+        logError(
+          container,
+          `[iran-commerce] CRITICAL: Payment authorized at ${input.gateway} (payment_id=${payment.id}, reference=${reference}, cart_id=${cartId}) but cart completion failed. Manual reconciliation required.`,
+          toError(completeError)
+        )
+
+        return {
+          status: "error",
+          reason: "order_creation_failed",
+        }
+      }
+
+      if (!order?.id) {
+        logError(
+          container,
+          `[iran-commerce] CRITICAL: Payment authorized at ${input.gateway} (payment_id=${payment.id}, reference=${reference}, cart_id=${cartId}) but no order ID was returned. Manual reconciliation required.`
+        )
+
+        return {
+          status: "error",
+          reason: "order_creation_failed",
+        }
       }
 
       try {
@@ -160,41 +282,17 @@ export const verifyAndCompleteIranPaymentStep = createStep(
           amount: payment.amount,
         })
       } catch (captureError) {
-        const normalizedError = toError(captureError)
-        try {
-          const logger = container.resolve(ContainerRegistrationKeys.LOGGER)
-          logger.error(
-            "Failed to capture Iran payment after authorization",
-            normalizedError
-          )
-        } catch {
-          console.error(
-            "Failed to capture Iran payment after authorization",
-            normalizedError
-          )
-        }
-
-        return new StepResponse({
-          status: "error",
-          reason: "capture_failed",
-        } satisfies VerifyIranPaymentOutput)
+        logError(
+          container,
+          `[iran-commerce] Order ${order.id} created after ${input.gateway} payment (payment_id=${payment.id}), but capturePayment failed. Capture manually in Medusa Admin.`,
+          toError(captureError)
+        )
       }
 
-      const { result: order } = await completeCartWorkflow(container).run({
-        input: { id: cartId },
-      })
-
-      if (order?.id) {
-        return new StepResponse({
-          status: "success",
-          order_id: order.id,
-        } satisfies VerifyIranPaymentOutput)
+      return {
+        status: "success",
+        order_id: order.id,
       }
-
-      return new StepResponse({
-        status: "failed",
-        reason: "order_creation_failed",
-      } satisfies VerifyIranPaymentOutput)
     } catch (error) {
       const normalizedError = toError(error)
 
@@ -203,29 +301,34 @@ export const verifyAndCompleteIranPaymentStep = createStep(
           const existingOrderId = await findExistingOrderIdByCart(query, cartId)
 
           if (existingOrderId) {
-            return new StepResponse({
+            return {
               status: "success",
               order_id: existingOrderId,
               already_completed: true,
-            } satisfies VerifyIranPaymentOutput)
+            }
           }
         } catch {
-          // The race-condition re-query failed; fall through to the generic error.
         }
       }
 
-      try {
-        const logger = container.resolve(ContainerRegistrationKeys.LOGGER)
-        logger.error("Iran payment verification failed", normalizedError)
-      } catch {
-        console.error("Iran payment verification failed", normalizedError)
-      }
+      logError(container, "Iran payment verification failed", normalizedError)
 
-      return new StepResponse({
+      return {
         status: "error",
         reason: "verification_error",
-      } satisfies VerifyIranPaymentOutput)
+      }
     }
+  })
+}
+
+export const verifyAndCompleteIranPaymentStep = createStep(
+  "verify-and-complete-iran-payment-step",
+  async (
+    input: VerifyIranPaymentInput,
+    { container }
+  ): Promise<StepResponse<VerifyIranPaymentOutput>> => {
+    const result = await runVerifyAndCompleteIranPayment(input, container)
+    return new StepResponse(result)
   }
 )
 

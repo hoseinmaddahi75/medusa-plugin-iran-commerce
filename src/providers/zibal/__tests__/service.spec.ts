@@ -142,8 +142,71 @@ describe("ZibalPaymentProvider", () => {
 
       await expect(
         provider.initiatePayment({ amount: 50000, currency_code: "irr" })
-      ).rejects.toThrow("درگاه پرداخت زیبال غیرفعال است.")
+      ).rejects.toThrow("Zibal payment gateway is disabled.")
       expect(fetchMock).not.toHaveBeenCalled()
+    })
+
+    it("throws when production merchant token is missing", async () => {
+      resolveConfigMock.mockResolvedValue({
+        ...baseConfig,
+        sandbox: false,
+        merchant_id: "",
+      })
+      const provider = new ZibalPaymentProvider({}, { sandbox: false })
+
+      await expect(
+        provider.initiatePayment({ amount: 50000, currency_code: "irr" })
+      ).rejects.toThrow("Zibal merchant token is not configured.")
+      expect(fetchMock).not.toHaveBeenCalled()
+    })
+  })
+
+  describe("updatePayment", () => {
+    it("reuses existing session data when amount has not changed", async () => {
+      const provider = new ZibalPaymentProvider({}, { sandbox: true })
+      const existingData = {
+        gateway: "zibal",
+        trackId: 123456,
+        trackIdStr: "123456",
+        payment_url: "https://gateway.zibal.ir/start/123456",
+        gateway_amount: 50000,
+        currency: "IRR",
+        sandbox: true,
+      }
+
+      const result = await provider.updatePayment({
+        amount: 50000,
+        currency_code: "irr",
+        data: existingData,
+      })
+
+      expect(fetchMock).not.toHaveBeenCalled()
+      expect(result.data).toEqual(existingData)
+    })
+
+    it("creates a new gateway transaction when cart amount changes", async () => {
+      mockJsonResponse({ result: 100, trackId: 999888 })
+      const provider = new ZibalPaymentProvider({}, { sandbox: true })
+
+      const result = await provider.updatePayment({
+        amount: 80000,
+        currency_code: "irr",
+        data: {
+          gateway: "zibal",
+          trackId: 123456,
+          trackIdStr: "123456",
+          payment_url: "https://gateway.zibal.ir/start/123456",
+          gateway_amount: 50000,
+        },
+      })
+
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(lastRequestBody().amount).toBe(80000)
+      expect(result.data).toMatchObject({
+        trackId: 999888,
+        trackIdStr: "999888",
+        gateway_amount: 80000,
+      })
     })
   })
 
@@ -228,6 +291,43 @@ describe("ZibalPaymentProvider", () => {
 
       expect(result.status).toBe(PaymentSessionStatus.ERROR)
       expect(fetchMock).not.toHaveBeenCalled()
+    })
+  })
+
+  describe("refundPayment and getPaymentStatus", () => {
+    it("throws NOT_ALLOWED on refundPayment", async () => {
+      const provider = new ZibalPaymentProvider({}, {})
+      await expect(
+        provider.refundPayment({ amount: 50000, data: {} })
+      ).rejects.toThrow("Automatic refunds are not supported by Zibal")
+    })
+
+    it("prioritizes CANCELED, then CAPTURED, then AUTHORIZED, then PENDING", async () => {
+      const provider = new ZibalPaymentProvider({}, {})
+
+      expect(
+        (
+          await provider.getPaymentStatus({
+            data: { refNumber: "1", captured_at: "2026-01-01", canceled_at: "2026-01-02" },
+          })
+        ).status
+      ).toBe(PaymentSessionStatus.CANCELED)
+
+      expect(
+        (
+          await provider.getPaymentStatus({
+            data: { refNumber: "1", captured_at: "2026-01-01" },
+          })
+        ).status
+      ).toBe(PaymentSessionStatus.CAPTURED)
+
+      expect(
+        (await provider.getPaymentStatus({ data: { refNumber: "1" } })).status
+      ).toBe(PaymentSessionStatus.AUTHORIZED)
+
+      expect((await provider.getPaymentStatus({ data: {} })).status).toBe(
+        PaymentSessionStatus.PENDING
+      )
     })
   })
 })

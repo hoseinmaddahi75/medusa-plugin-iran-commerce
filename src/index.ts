@@ -15,8 +15,6 @@ export type {
   ZarinpalSettings,
   ZibalSettings,
   PaymentGeneralSettings,
-  TapinSettings,
-  MelipayamakSettings,
   MaskedGatewaySettings,
 } from "./lib/types"
 export type { ZarinpalProviderOptions } from "./providers/zarinpal/service"
