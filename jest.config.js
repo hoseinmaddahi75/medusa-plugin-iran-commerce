@@ -1,10 +1,7 @@
 /** @type {import('jest').Config} */
 module.exports = {
-  preset: "@medusajs/framework/jest-preset",
-  transformer: {
-    "^.+\\.ts$": "@swc/jest",
-  },
+  preset: "ts-jest",
   testEnvironment: "node",
   testMatch: ["**/__tests__/**/*.spec.ts"],
   moduleFileExtensions: ["ts", "js", "json"],
-};
+}
