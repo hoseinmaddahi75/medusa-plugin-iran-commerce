@@ -16,16 +16,25 @@
     "test": "jest --runInBand"
   },
   "exports": {
-    ".": ".medusa/server/src/index.js",
-    "./providers/zarinpal": ".medusa/server/src/providers/zarinpal/index.js",
-    "./providers/zibal": ".medusa/server/src/providers/zibal/index.js",
-    "./modules/iran-commerce": ".medusa/server/src/modules/iran-commerce/index.js",
-    "./workflows": ".medusa/server/src/workflows/index.js",
+    "./package.json": "./package.json",
+    ".": "./.medusa/server/src/index.js",
+    "./providers/zarinpal": "./.medusa/server/src/providers/zarinpal/index.js",
+    "./providers/zibal": "./.medusa/server/src/providers/zibal/index.js",
+    "./modules/iran-commerce": "./.medusa/server/src/modules/iran-commerce/index.js",
+    "./workflows": "./.medusa/server/src/workflows/index.js",
     "./admin": {
-      "import": ".medusa/server/src/admin/index.mjs",
-      "require": ".medusa/server/src/admin/index.js",
-      "default": ".medusa/server/src/admin/index.mjs"
-    }
+      "import": "./.medusa/server/src/admin/index.mjs",
+      "require": "./.medusa/server/src/admin/index.js",
+      "default": "./.medusa/server/src/admin/index.mjs"
+    },
+    "./.medusa/server/src/modules/iran-commerce": "./.medusa/server/src/modules/iran-commerce/index.js",
+    "./.medusa/server/src/workflows": "./.medusa/server/src/workflows/index.js",
+    "./.medusa/server/src/admin": {
+      "import": "./.medusa/server/src/admin/index.mjs",
+      "require": "./.medusa/server/src/admin/index.js",
+      "default": "./.medusa/server/src/admin/index.mjs"
+    },
+    "./.medusa/server/*": "./.medusa/server/*"
   },
   "dependencies": {
     "pg": "^8.13.1",

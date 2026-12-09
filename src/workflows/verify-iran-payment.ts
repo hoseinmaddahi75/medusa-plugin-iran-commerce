@@ -1,4 +1,5 @@
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
+import type { RemoteQueryFunction } from "@medusajs/framework/types"
 import {
   createStep,
   createWorkflow,
@@ -32,8 +33,28 @@ interface PaymentSessionRecord {
   } | null
 }
 
-interface OrderRecord {
+type QueryClient = Omit<RemoteQueryFunction, symbol>
+
+interface CartWithOrderRecord {
   id: string
+  completed_at?: string | null
+  order?: {
+    id?: string
+  } | null
+}
+
+async function findExistingOrderIdByCart(
+  query: QueryClient,
+  cartId: string
+): Promise<string | undefined> {
+  const { data: carts } = await query.graph({
+    entity: "cart",
+    fields: ["id", "completed_at", "order.id"],
+    filters: { id: cartId },
+  })
+
+  const cart = (carts?.[0] ?? undefined) as CartWithOrderRecord | undefined
+  return cart?.order?.id
 }
 
 function toError(error: unknown): Error {
@@ -107,17 +128,12 @@ export const verifyAndCompleteIranPaymentStep = createStep(
         } satisfies VerifyIranPaymentOutput)
       }
 
-      const existingOrderResult = await query.graph({
-        entity: "order",
-        fields: ["id"],
-        filters: { cart_id: cartId },
-      })
-      const existingOrders = (existingOrderResult.data ?? []) as OrderRecord[]
+      const existingOrderId = await findExistingOrderIdByCart(query, cartId)
 
-      if (existingOrders.length > 0) {
+      if (existingOrderId) {
         return new StepResponse({
           status: "success",
-          order_id: existingOrders[0].id,
+          order_id: existingOrderId,
           already_completed: true,
         } satisfies VerifyIranPaymentOutput)
       }
@@ -184,17 +200,12 @@ export const verifyAndCompleteIranPaymentStep = createStep(
 
       if (cartId) {
         try {
-          const ordersResult = await query.graph({
-            entity: "order",
-            fields: ["id"],
-            filters: { cart_id: cartId },
-          })
-          const orders = (ordersResult.data ?? []) as OrderRecord[]
+          const existingOrderId = await findExistingOrderIdByCart(query, cartId)
 
-          if (orders.length > 0) {
+          if (existingOrderId) {
             return new StepResponse({
               status: "success",
-              order_id: orders[0].id,
+              order_id: existingOrderId,
               already_completed: true,
             } satisfies VerifyIranPaymentOutput)
           }

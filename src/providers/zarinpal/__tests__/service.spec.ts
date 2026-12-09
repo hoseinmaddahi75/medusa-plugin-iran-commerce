@@ -91,6 +91,33 @@ describe("ZarinpalPaymentProvider", () => {
       })
     })
 
+    it("falls back to the sandbox UUID when merchant_id is not 36 characters", async () => {
+      resolveConfigMock.mockResolvedValue({
+        ...baseConfig,
+        sandbox: true,
+        merchant_id: "short-test-token",
+      })
+      mockJsonResponse({
+        data: {
+          code: 100,
+          authority: "A000000000000000000000000000000000002",
+        },
+      })
+
+      const provider = new ZarinpalPaymentProvider(
+        {},
+        { sandbox: true, merchant_id: "short-test-token" }
+      )
+      await provider.initiatePayment({
+        amount: 50000,
+        currency_code: "irr",
+      })
+
+      expect(lastRequestBody().merchant_id).toBe(
+        "00000000-0000-0000-0000-000000000000"
+      )
+    })
+
     it("uses the production endpoint and converts IRT to Rials", async () => {
       resolveConfigMock.mockResolvedValue({
         ...baseConfig,
@@ -217,7 +244,7 @@ describe("ZarinpalPaymentProvider", () => {
         "https://sandbox.zarinpal.com/pg/v4/payment/verify.json"
       )
       expect(lastRequestBody()).toEqual({
-        merchant_id: "prod-merchant-id",
+        merchant_id: "00000000-0000-0000-0000-000000000000",
         amount: 50000,
         authority: "A0001",
       })

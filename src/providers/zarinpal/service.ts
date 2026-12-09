@@ -49,11 +49,16 @@ interface ZarinpalEndpoints {
 
 function getEndpoints(sandbox: boolean, merchantId?: string): ZarinpalEndpoints {
   if (sandbox) {
+    const trimmedMerchantId = merchantId?.trim() ?? ""
+
     return {
       requestUrl: "https://sandbox.zarinpal.com/pg/v4/payment/request.json",
       verifyUrl: "https://sandbox.zarinpal.com/pg/v4/payment/verify.json",
       startPayBase: "https://sandbox.zarinpal.com/pg/StartPay/",
-      merchantId: merchantId || SANDBOX_MERCHANT_ID,
+      merchantId:
+        trimmedMerchantId.length === 36
+          ? trimmedMerchantId
+          : SANDBOX_MERCHANT_ID,
     }
   }
 
