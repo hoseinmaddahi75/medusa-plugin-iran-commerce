@@ -11,6 +11,26 @@ import { SETTING_NAMESPACES } from "../../../../lib/types"
 import { IRAN_COMMERCE_MODULE } from "../../../../modules/iran-commerce"
 import type IranCommerceModuleService from "../../../../modules/iran-commerce/service"
 
+const optionalHttpUrl = z
+  .string()
+  .trim()
+  .max(300)
+  .refine(
+    (value) => {
+      if (!value) {
+        return true
+      }
+      try {
+        const parsed = new URL(value)
+        return parsed.protocol === "http:" || parsed.protocol === "https:"
+      } catch {
+        return false
+      }
+    },
+    { message: "URL must start with http:// or https://" }
+  )
+  .optional()
+
 const UpdateSettingsSchema = z.object({
   payment: z.object({
     zarinpal: z
@@ -31,9 +51,9 @@ const UpdateSettingsSchema = z.object({
       .optional(),
     general: z
       .object({
-        store_name: z.string().max(120).optional(),
-        backend_url: z.string().max(300).optional(),
-        frontend_callback_url: z.string().max(300).optional(),
+        store_name: z.string().trim().max(120).optional(),
+        backend_url: optionalHttpUrl,
+        frontend_callback_url: optionalHttpUrl,
       })
       .optional(),
   }),
@@ -46,28 +66,16 @@ type GatewaySettingsUpdate = {
   clear_merchant_id?: boolean
 }
 
-const ZARINPAL_DEFAULTS = {
+const GATEWAY_DEFAULTS = {
   enabled: false,
   sandbox: false,
   merchant_id: "",
-  store_name: "فروشگاه",
-  backend_url: "http://localhost:9000",
-  frontend_callback_url: "http://localhost:3000/checkout",
-}
-
-const ZIBAL_DEFAULTS = {
-  enabled: false,
-  sandbox: false,
-  merchant_id: "",
-  store_name: "فروشگاه",
-  backend_url: "http://localhost:9000",
-  frontend_callback_url: "http://localhost:3000/checkout",
 }
 
 const GENERAL_DEFAULTS = {
-  store_name: "فروشگاه",
-  backend_url: "http://localhost:9000",
-  frontend_callback_url: "http://localhost:3000/checkout",
+  store_name: "",
+  backend_url: "",
+  frontend_callback_url: "",
 }
 
 type GatewayNamespace =
@@ -112,14 +120,12 @@ function resolveNextMerchantId(
 async function saveGatewaySettings(
   service: IranCommerceModuleService,
   namespace: GatewayNamespace,
-  defaults: typeof ZARINPAL_DEFAULTS,
   update: GatewaySettingsUpdate
 ): Promise<void> {
-  const existing = await service.getNamespaceConfig(namespace, defaults)
+  const existing = await service.getNamespaceConfig(namespace, GATEWAY_DEFAULTS)
   const merchantId = resolveNextMerchantId(existing, update)
 
   await service.upsertNamespaceConfig(namespace, {
-    ...existing,
     enabled: update.enabled,
     sandbox: update.sandbox,
     merchant_id: merchantId,
@@ -130,9 +136,12 @@ async function buildMaskedResponse(service: IranCommerceModuleService) {
   const [zarinpal, zibal, general] = await Promise.all([
     service.getNamespaceConfig(
       SETTING_NAMESPACES.PAYMENT_ZARINPAL,
-      ZARINPAL_DEFAULTS
+      GATEWAY_DEFAULTS
     ),
-    service.getNamespaceConfig(SETTING_NAMESPACES.PAYMENT_ZIBAL, ZIBAL_DEFAULTS),
+    service.getNamespaceConfig(
+      SETTING_NAMESPACES.PAYMENT_ZIBAL,
+      GATEWAY_DEFAULTS
+    ),
     service.getNamespaceConfig(
       SETTING_NAMESPACES.PAYMENT_GENERAL,
       GENERAL_DEFAULTS
@@ -157,9 +166,9 @@ async function buildMaskedResponse(service: IranCommerceModuleService) {
         has_merchant_id: zibalMerchantId.length > 0,
       },
       general: {
-        store_name: general.store_name,
-        backend_url: general.backend_url,
-        frontend_callback_url: general.frontend_callback_url,
+        store_name: general.store_name ?? "",
+        backend_url: general.backend_url ?? "",
+        frontend_callback_url: general.frontend_callback_url ?? "",
       },
     },
   }
@@ -193,7 +202,6 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
     await saveGatewaySettings(
       iranCommerceService,
       SETTING_NAMESPACES.PAYMENT_ZARINPAL,
-      ZARINPAL_DEFAULTS,
       zarinpal
     )
   }
@@ -202,7 +210,6 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
     await saveGatewaySettings(
       iranCommerceService,
       SETTING_NAMESPACES.PAYMENT_ZIBAL,
-      ZIBAL_DEFAULTS,
       zibal
     )
   }

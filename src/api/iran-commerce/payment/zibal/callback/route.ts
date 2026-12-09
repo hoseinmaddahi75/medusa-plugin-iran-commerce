@@ -1,28 +1,48 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { resolvePaymentGeneralConfig } from "../../../../../lib/settings-reader"
 import { verifyIranPaymentWorkflow } from "../../../../../workflows"
-import { buildCallbackRedirectUrl } from "../../redirect-helper"
+import {
+  buildCallbackRedirectUrl,
+  extractQueryParam,
+} from "../../redirect-helper"
 
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
-  const success = String(req.query.success ?? "")
-  const trackId = String(req.query.trackId ?? "")
+  const success = extractQueryParam(req.query.success)
+  const trackId = extractQueryParam(req.query.trackId)
 
-  const general = await resolvePaymentGeneralConfig()
+  let frontendCallbackUrl = process.env.FRONTEND_URL
+    ? `${process.env.FRONTEND_URL.replace(/\/$/, "")}/checkout`
+    : "http://localhost:3000/checkout"
 
-  const { result } = await verifyIranPaymentWorkflow(req.scope).run({
-    input: {
+  try {
+    const general = await resolvePaymentGeneralConfig()
+    frontendCallbackUrl = general.frontend_callback_url
+
+    const { result } = await verifyIranPaymentWorkflow(req.scope).run({
+      input: {
+        gateway: "zibal",
+        reference: trackId,
+        isSuccessParam: success === "1",
+      },
+    })
+
+    const redirectUrl = buildCallbackRedirectUrl(frontendCallbackUrl, {
+      payment_status: result.status,
       gateway: "zibal",
-      reference: trackId,
-      isSuccessParam: success === "1",
-    },
-  })
+      order_id: result.order_id,
+      reason: result.reason,
+    })
 
-  const redirectUrl = buildCallbackRedirectUrl(general.frontend_callback_url, {
-    payment_status: result.status,
-    gateway: "zibal",
-    order_id: result.order_id,
-    reason: result.reason,
-  })
+    res.redirect(302, redirectUrl)
+  } catch (error) {
+    console.error("Unhandled error in Zibal callback:", error)
 
-  res.redirect(302, redirectUrl)
+    const redirectUrl = buildCallbackRedirectUrl(frontendCallbackUrl, {
+      payment_status: "error",
+      gateway: "zibal",
+      reason: "verification_error",
+    })
+
+    res.redirect(302, redirectUrl)
+  }
 }

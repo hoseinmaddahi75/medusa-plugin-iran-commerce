@@ -8,6 +8,7 @@ function getKey(): Buffer {
   const rawSecret =
     process.env.IRAN_COMMERCE_SECRET ||
     process.env.JWT_SECRET ||
+    process.env.COOKIE_SECRET ||
     "iran-commerce-fallback-dev-secret"
   return crypto.createHash("sha256").update(rawSecret).digest()
 }

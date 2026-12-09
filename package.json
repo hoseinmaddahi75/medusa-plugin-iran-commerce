@@ -13,8 +13,31 @@
     "build": "medusa plugin:build",
     "dev": "medusa plugin:develop",
     "typecheck": "tsc --noEmit",
-    "test": "jest --runInBand"
+    "test": "jest --runInBand",
+    "typecheck:admin": "tsc -p src/admin/tsconfig.json --noEmit",
+    "prepublishOnly": "npm run typecheck && npm run typecheck:admin && npm test && npm run build"
   },
+  "author": "Hosein Maddahi <info@hmaddahi.ir> (https://hmaddahi.ir)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hoseinmaddahi75/medusa-plugin-iran-commerce.git"
+  },
+  "homepage": "https://github.com/hoseinmaddahi75/medusa-plugin-iran-commerce#readme",
+  "bugs": {
+    "url": "https://github.com/hoseinmaddahi75/medusa-plugin-iran-commerce/issues"
+  },
+  "keywords": [
+    "medusa",
+    "medusa-plugin",
+    "medusa-v2",
+    "iran",
+    "ecommerce",
+    "zarinpal",
+    "zibal",
+    "payment-gateway",
+    "irr",
+    "irt"
+  ],
   "exports": {
     "./package.json": "./package.json",
     ".": "./.medusa/server/src/index.js",
@@ -43,7 +66,6 @@
   "peerDependencies": {
     "@medusajs/admin-sdk": "^2.16.0",
     "@medusajs/framework": "^2.16.0",
-    "@medusajs/icons": "^2.16.0",
     "@medusajs/medusa": "^2.16.0",
     "@medusajs/ui": "^4.0.0",
     "react": "^18.2.0 || ^19.0.0",

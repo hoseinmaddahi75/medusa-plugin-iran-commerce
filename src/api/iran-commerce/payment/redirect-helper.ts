@@ -7,6 +7,13 @@ export interface CallbackRedirectParams {
 
 const FALLBACK_URL = "http://localhost:3000/checkout"
 
+export function extractQueryParam(value: unknown): string {
+  if (Array.isArray(value)) {
+    return typeof value[0] === "string" ? value[0] : ""
+  }
+  return typeof value === "string" ? value : ""
+}
+
 export function buildCallbackRedirectUrl(
   baseUrl: string,
   params: CallbackRedirectParams
@@ -14,7 +21,11 @@ export function buildCallbackRedirectUrl(
   let url: URL
 
   try {
-    url = new URL(baseUrl)
+    const parsed = new URL(baseUrl)
+    url =
+      parsed.protocol === "http:" || parsed.protocol === "https:"
+        ? parsed
+        : new URL(FALLBACK_URL)
   } catch {
     url = new URL(FALLBACK_URL)
   }
